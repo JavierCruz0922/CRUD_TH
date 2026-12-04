@@ -1,0 +1,10 @@
+target/
+**/target/
+config/servidor.properties
+config/cliente.properties
+*.log
+.env
+.env.*
+!.env.example
+.idea/
+nbproject/private/
