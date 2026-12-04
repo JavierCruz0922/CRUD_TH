@@ -1,21 +1,13 @@
 package edu.recursoshumanos.server;
 
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketException;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 public final class ServerMain {
     private static final Set<String> REQUIRED_COLUMNS = Set.of(
@@ -35,64 +27,47 @@ public final class ServerMain {
     }
 
     public static void main(String[] args) {
+        ServerConfig config;
         try {
-            run(ServerConfig.load());
-        } catch (IOException | SQLException | IllegalArgumentException ex) {
+            config = ServerConfig.load();
+        } catch (IOException | IllegalArgumentException ex) {
             System.err.println("No se pudo iniciar el servidor: " + ex.getMessage());
+            System.exit(1);
+            return;
+        }
+        ServerRuntime runtime = ServerRuntime.production(new ServerRuntime.Listener() {
+            @Override
+            public void onSnapshot(ServerRuntime.Snapshot snapshot) {
+            }
+
+            @Override
+            public void onEvent(String message) {
+                System.out.println(message);
+            }
+        });
+        Thread shutdownHook = new Thread(() -> {
+            runtime.stop();
+            try {
+                runtime.await();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }, "rh-server-shutdown");
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+        runtime.start(config);
+        try {
+            runtime.await();
+        } catch (InterruptedException ex) {
+            runtime.stop();
+            Thread.currentThread().interrupt();
+            System.err.println("Espera del servidor interrumpida; se solicitó un apagado ordenado.");
+        }
+        if (runtime.state() == ServerRuntime.State.ERROR) {
             System.exit(1);
         }
     }
 
-    private static void run(ServerConfig config) throws IOException, SQLException {
-        DriverManager.setLoginTimeout(5);
-        InetAddress bindAddress = InetAddress.getByName(config.host());
-        if (!bindAddress.isLoopbackAddress()) {
-            throw new IllegalArgumentException("El servidor solo puede escuchar en una dirección loopback.");
-        }
-        ConnectionFactory connections = new ConnectionFactory(config);
-        validateDatabase(connections);
-        HrService service = new HrService(connections);
-        ThreadPoolExecutor workers = new ThreadPoolExecutor(
-                4, 16, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64),
-                runnable -> {
-                    Thread thread = new Thread(runnable, "rh-client-handler");
-                    thread.setDaemon(false);
-                    return thread;
-                },
-                new ThreadPoolExecutor.AbortPolicy());
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            workers.shutdown();
-            try {
-                if (!workers.awaitTermination(5, TimeUnit.SECONDS)) {
-                    workers.shutdownNow();
-                }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                workers.shutdownNow();
-            }
-        }, "rh-server-shutdown"));
-
-        try (ServerSocket server = new ServerSocket(config.port(), 50, bindAddress)) {
-            System.out.printf("Servidor Recursos Humanos escuchando en %s:%d%n",
-                    bindAddress.getHostAddress(), config.port());
-            while (!server.isClosed()) {
-                Socket client = server.accept();
-                try {
-                    workers.execute(new ClientHandler(client, service));
-                } catch (java.util.concurrent.RejectedExecutionException ex) {
-                    ClientHandler.reject(client);
-                }
-            }
-        } catch (SocketException ex) {
-            if (!workers.isShutdown()) {
-                throw ex;
-            }
-        } finally {
-            workers.shutdown();
-        }
-    }
-
-    private static void validateDatabase(ConnectionFactory connections) throws SQLException {
+    static void validateDatabase(ConnectionFactory connections) throws SQLException {
         try (Connection connection = connections.open();
              Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery("SELECT current_database()")) {
@@ -131,6 +106,5 @@ public final class ServerMain {
         if (!actualColumns.containsAll(REQUIRED_COLUMNS)) {
             throw new SQLException("Faltan columnas requeridas en el esquema datos; no se modificó la BD.");
         }
-        System.out.println("Conexión de solo lectura y estructura requerida verificadas.");
     }
 }

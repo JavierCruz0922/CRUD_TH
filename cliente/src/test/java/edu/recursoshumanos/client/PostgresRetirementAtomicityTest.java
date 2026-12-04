@@ -31,7 +31,7 @@ class PostgresRetirementAtomicityTest {
     @Timeout(value = 120, unit = TimeUnit.SECONDS)
     void duplicateHistoryAndInjectedUpdateFailureRollbackAndCleanGeneratedRows() throws Exception {
         Assumptions.assumeTrue(PostgresTestSupport.integrationEnabled(),
-                "Set RH_POSTGRES_INTEGRATION=true to write and clean synthetic PostgreSQL rows.");
+                "Integration is opt-in; configure an isolated test instance before enabling it.");
         PostgresTestSupport.DatabaseSettings database = PostgresTestSupport.readDatabaseSettings();
         Fixture fixture = allocate(database);
         System.out.printf("Synthetic rollback test IDs: %s%n", fixture.idsSummary());

@@ -8,3 +8,5 @@ config/cliente.properties
 !.env.example
 .idea/
 nbproject/private/
+/docs/
+/Agents/

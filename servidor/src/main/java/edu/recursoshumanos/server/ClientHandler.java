@@ -12,10 +12,16 @@ import java.net.SocketTimeoutException;
 final class ClientHandler implements Runnable {
     private final Socket socket;
     private final HrService service;
+    private final ServerRuntime runtime;
 
     ClientHandler(Socket socket, HrService service) {
+        this(socket, service, null);
+    }
+
+    ClientHandler(Socket socket, HrService service, ServerRuntime runtime) {
         this.socket = socket;
         this.service = service;
+        this.runtime = runtime;
     }
 
     @Override
@@ -30,26 +36,44 @@ final class ClientHandler implements Runnable {
                     request = ProtocolCodec.read(input, Request.class);
                 } catch (SocketTimeoutException ex) {
                     System.err.println("Conexión cerrada por tiempo de espera.");
+                    if (runtime != null) {
+                        runtime.reportTechnicalEvent("Conexión cerrada por tiempo de espera.");
+                    }
                     break;
                 } catch (IOException ex) {
-                    ProtocolCodec.write(output,
-                            Response.error(null, "BAD_REQUEST", "Trama o JSON no válidos; conexión cerrada."));
+                    Response failure = Response.error(null, "BAD_REQUEST",
+                            "Trama o JSON no válidos; conexión cerrada.");
+                    ProtocolCodec.write(output, failure);
+                    if (runtime != null) {
+                        runtime.protocolError("Trama o JSON no válidos; conexión cerrada.");
+                    }
                     break;
                 }
                 long started = System.nanoTime();
                 Response response = service.handle(request);
-                ProtocolCodec.write(output, response);
                 long elapsedMs = TimeUnitSupport.elapsedMillis(started);
+                if (runtime != null) {
+                    runtime.requestCompleted(request == null ? null : request.requestId(),
+                            request == null ? null : request.operation(), response, elapsedMs);
+                }
                 System.out.printf("requestId=%s operation=%s status=%s durationMs=%d%n",
                         safe(request == null ? null : request.requestId()),
                         safe(request == null ? null : request.operation()),
                         response.code(), elapsedMs);
+                ProtocolCodec.write(output, response);
                 if (request != null && "EXIT".equals(request.operation())) {
                     break;
                 }
             }
         } catch (IOException ex) {
             System.err.println("Conexión de cliente cerrada.");
+            if (runtime != null) {
+                runtime.reportTechnicalEvent("Conexión de cliente cerrada.");
+            }
+        } finally {
+            if (runtime != null) {
+                runtime.connectionClosed(socket);
+            }
         }
     }
 

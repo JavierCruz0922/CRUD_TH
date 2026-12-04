@@ -30,7 +30,7 @@
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
                 <configuration>
-                    <mainClass>edu.recursoshumanos.server.ServerMain</mainClass>
+                    <mainClass>edu.recursoshumanos.server.ServerGuiMain</mainClass>
                 </configuration>
             </plugin>
         </plugins>

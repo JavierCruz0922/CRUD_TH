@@ -26,7 +26,7 @@ class PostgresServerFailureTest {
     @Timeout(value = 30, unit = TimeUnit.SECONDS)
     void serverStopsWithoutDatabaseAndReturnsErrorOnPermissionFailure() throws Exception {
         Assumptions.assumeTrue(PostgresTestSupport.integrationEnabled(),
-                "Set RH_POSTGRES_INTEGRATION=true to exercise PostgreSQL failure scenarios.");
+                "Integration is opt-in; configure an isolated test instance before enabling it.");
         PostgresTestSupport.DatabaseSettings database = PostgresTestSupport.readDatabaseSettings();
         verifyDatabaseUnavailable(database);
         verifyPermissionFailure(database);

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "consultas": [
+    {
+      "id": "Q001",
+      "nombre": "Empleados por cargo y departamento",
+      "descripcion": "Listado de empleados, cargo, departamento y sueldo",
+      "activo": true,
+      "sql": "SELECT e.empl_id, e.empl_primer_nombre, e.empl_segundo_nombre, c.cargo_nombre, d.dpto_nombre, e.empl_sueldo FROM datos.empleados e INNER JOIN datos.cargos c ON e.empl_cargo_id = c.cargo_id INNER JOIN datos.departamentos d ON e.empl_dpto_id = d.dpto_id ORDER BY e.empl_id",
+      "parametros": [],
+      "ordenEstable": ["e.empl_id"],
+      "maxFilas": 100,
+      "timeoutSegundos": 10
+    },
+    {
+      "id": "Q002",
+      "nombre": "Países, ciudades y localizaciones",
+      "descripcion": "Relación geográfica de países, ciudades y localizaciones",
+      "activo": true,
+      "sql": "SELECT p.pais_nombre, c.ciud_nombre, l.localiz_direccion FROM datos.paises p INNER JOIN datos.ciudades c ON p.pais_id = c.ciud_pais_id INNER JOIN datos.localizaciones l ON c.ciud_id = l.localiz_ciudad_id ORDER BY p.pais_nombre, c.ciud_id, l.localiz_id",
+      "parametros": [],
+      "ordenEstable": ["p.pais_nombre", "c.ciud_id", "l.localiz_id"],
+      "maxFilas": 100,
+      "timeoutSegundos": 10
+    },
+    {
+      "id": "Q003",
+      "nombre": "Histórico de empleados retirados",
+      "descripcion": "Histórico de retiros con cargo y departamento",
+      "activo": true,
+      "sql": "SELECT h.emphist_id, e.empl_primer_nombre, e.empl_segundo_nombre, h.emphist_fecha_retiro, c.cargo_nombre, d.dpto_nombre FROM datos.historico h INNER JOIN datos.empleados e ON h.emphist_empl_id = e.empl_id INNER JOIN datos.cargos c ON h.emphist_cargo_id = c.cargo_id INNER JOIN datos.departamentos d ON h.emphist_dpto_id = d.dpto_id ORDER BY h.emphist_id",
+      "parametros": [],
+      "ordenEstable": ["h.emphist_id"],
+      "maxFilas": 100,
+      "timeoutSegundos": 10
+    }
+  ]
+}

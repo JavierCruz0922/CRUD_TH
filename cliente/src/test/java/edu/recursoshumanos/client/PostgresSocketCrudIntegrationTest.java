@@ -5,13 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.recursoshumanos.protocol.ProtocolCodec;
-import edu.recursoshumanos.protocol.Request;
 import edu.recursoshumanos.protocol.Response;
-import edu.recursoshumanos.server.ServerMain;
-import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -24,7 +19,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.LinkedHashSet;
-import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -37,7 +31,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
-import org.postgresql.Driver;
 
 class PostgresSocketCrudIntegrationTest {
     private static final ObjectMapper JSON = ProtocolCodec.mapper();
@@ -50,10 +43,10 @@ class PostgresSocketCrudIntegrationTest {
     @Test
     @Timeout(value = 120, unit = TimeUnit.SECONDS)
     void generatedSyntheticDataCompletesCrudThroughTheClientSocket() throws Exception {
-        Assumptions.assumeTrue(integrationEnabled(),
-                "Set RH_POSTGRES_INTEGRATION=true to write authorized synthetic rows.");
+        Assumptions.assumeTrue(PostgresTestSupport.integrationEnabled(),
+                "Integration is opt-in; configure an isolated test instance before enabling it.");
 
-        DatabaseSettings database = readDatabaseSettings();
+        PostgresTestSupport.DatabaseSettings database = PostgresTestSupport.readDatabaseSettings();
         Fixture fixture;
         try (Connection connection = DriverManager.getConnection(
                 database.url(), database.user(), database.password())) {
@@ -82,11 +75,6 @@ class PostgresSocketCrudIntegrationTest {
         }
     }
 
-    private static boolean integrationEnabled() {
-        return Boolean.getBoolean("rh.postgres.integration")
-                || "true".equalsIgnoreCase(System.getenv("RH_POSTGRES_INTEGRATION"));
-    }
-
     private static void createCatalogs(SocketClient client, Fixture f) throws IOException {
         assertSuccess(client.send("INSERT_PAIS", JSON.createObjectNode()
                 .put("paisId", f.countryId()).put("nombre", f.countryName())));
@@ -112,7 +100,7 @@ class PostgresSocketCrudIntegrationTest {
     }
 
     private static void verifyEmployeeBoundaryCases(
-            SocketClient client, Fixture f, DatabaseSettings database) throws Exception {
+            SocketClient client, Fixture f, PostgresTestSupport.DatabaseSettings database) throws Exception {
         ObjectNode invalid = employeePayload(
                 f.invalidReferenceEmployeeId(), "QA-BOUNDARY-" + f.token(),
                 "qa-boundary-" + f.token() + "@" + QA_EMAIL_DOMAIN, f, f.departmentAId());
@@ -258,41 +246,6 @@ class PostgresSocketCrudIntegrationTest {
         return JSON.createObjectNode().put("empleadoId", employeeId).put("historicoId", historyId);
     }
 
-    private static DatabaseSettings readDatabaseSettings() throws IOException {
-        Properties properties = new Properties();
-        String file = System.getenv("RH_CONFIG_FILE");
-        if (file == null || file.isBlank()) {
-            Path directory = Path.of("").toAbsolutePath();
-            while (directory != null) {
-                Path localConfig = directory.resolve(Path.of("config", "servidor.properties"));
-                if (Files.isRegularFile(localConfig)) {
-                    file = localConfig.toString();
-                    break;
-                }
-                directory = directory.getParent();
-            }
-        }
-        if (file != null && !file.isBlank()) {
-            try (var input = Files.newInputStream(Path.of(file))) {
-                properties.load(input);
-            }
-        }
-        String url = setting("RH_DB_URL", properties, "db.url",
-                "jdbc:postgresql://localhost:5432/recursos_humanos");
-        String user = setting("RH_DB_USER", properties, "db.user", "");
-        String password = setting("RH_DB_PASSWORD", properties, "db.password", "");
-        Assumptions.assumeTrue(!user.isBlank() && !password.isBlank(),
-                "Configure PostgreSQL credentials locally to enable this test.");
-        return new DatabaseSettings(url, user, password, file == null ? "" : file);
-    }
-
-    private static String setting(String envName, Properties properties, String key, String fallback) {
-        String value = System.getenv(envName);
-        return value == null || value.isBlank()
-                ? properties.getProperty(key, fallback).trim()
-                : value;
-    }
-
     private static void assertExpectedDatabase(Connection connection) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT current_database()");
              ResultSet result = statement.executeQuery()) {
@@ -313,7 +266,8 @@ class PostgresSocketCrudIntegrationTest {
         }
     }
 
-    private static void cleanupGeneratedRows(DatabaseSettings database, Fixture f) throws SQLException {
+    private static void cleanupGeneratedRows(
+            PostgresTestSupport.DatabaseSettings database, Fixture f) throws SQLException {
         try (Connection connection = DriverManager.getConnection(
                 database.url(), database.user(), database.password())) {
             connection.setAutoCommit(false);
@@ -376,7 +330,8 @@ class PostgresSocketCrudIntegrationTest {
     }
 
     private static void assertNoRows(
-            DatabaseSettings database, String table, String column, int... ids) throws SQLException {
+            PostgresTestSupport.DatabaseSettings database, String table, String column, int... ids)
+            throws SQLException {
         String placeholders = String.join(",", java.util.Collections.nCopies(ids.length, "?"));
         try (Connection connection = DriverManager.getConnection(
                 database.url(), database.user(), database.password());
@@ -428,36 +383,9 @@ class PostgresSocketCrudIntegrationTest {
         }
     }
 
-    private static Process startServer(int port, Path log, DatabaseSettings database) throws Exception {
-        String javaExecutable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
-        ProcessBuilder builder = new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", javaExecutable).toString(),
-                "-cp", serverClasspath(), ServerMain.class.getName());
-        builder.environment().put("RH_SERVER_HOST", "127.0.0.1");
-        builder.environment().put("RH_SERVER_PORT", Integer.toString(port));
-        if (!database.configFile().isBlank()) {
-            builder.environment().put("RH_CONFIG_FILE", database.configFile());
-        }
-        builder.redirectErrorStream(true);
-        builder.redirectOutput(log.toFile());
-        return builder.start();
-    }
-
-    private static String serverClasspath() throws Exception {
-        LinkedHashSet<String> locations = new LinkedHashSet<>();
-        addCodeLocation(locations, ServerMain.class);
-        addCodeLocation(locations, Request.class);
-        addCodeLocation(locations, SocketClient.class);
-        addCodeLocation(locations, Driver.class);
-        addCodeLocation(locations, ObjectMapper.class);
-        addCodeLocation(locations, JsonFactory.class);
-        addCodeLocation(locations, JsonInclude.class);
-        return String.join(File.pathSeparator, locations);
-    }
-
-    private static void addCodeLocation(Set<String> locations, Class<?> type) throws Exception {
-        locations.add(Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI())
-                .toAbsolutePath().normalize().toString());
+    private static Process startServer(
+            int port, Path log, PostgresTestSupport.DatabaseSettings database) throws Exception {
+        return PostgresTestSupport.startServer(port, log, database, null, null, null);
     }
 
     private static SocketClient awaitServer(Process server, Path log, int port) throws Exception {
@@ -500,9 +428,6 @@ class PostgresSocketCrudIntegrationTest {
         assertNotNull(response);
         assertTrue(!response.success(), "Expected " + code + ", got success.");
         assertEquals(code, response.code());
-    }
-
-    private record DatabaseSettings(String url, String user, String password, String configFile) {
     }
 
     private record Fixture(

@@ -16,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -35,11 +36,31 @@ final class HrService {
             JOIN datos.paises p ON p.pais_id = ci.ciud_pais_id
             WHERE e.empl_id = ?
             """;
+    private static final Map<String, String> EMPLOYEE_UPDATE_COLUMNS = Map.of(
+            "primerNombre", "empl_primer_nombre",
+            "segundoNombre", "empl_segundo_nombre",
+            "email", "empl_email",
+            "fechaNacimiento", "empl_fecha_nac",
+            "sueldo", "empl_sueldo",
+            "comision", "empl_comision",
+            "cargoId", "empl_cargo_id",
+            "gerenteId", "empl_gerente_id",
+            "departamentoId", "empl_dpto_id");
 
-    private final ConnectionFactory connections;
+    private final ConnectionProvider connections;
+    private final CatalogReadService catalogReads;
+    private final CatalogWriteService catalogWrites;
+    private final ConfiguredQueryService configuredQueries;
 
-    HrService(ConnectionFactory connections) {
+    HrService(ConnectionProvider connections) {
+        this(connections, null);
+    }
+
+    HrService(ConnectionProvider connections, ConfiguredQueryService configuredQueries) {
         this.connections = connections;
+        this.catalogReads = new CatalogReadService(connections);
+        this.catalogWrites = new CatalogWriteService(connections);
+        this.configuredQueries = configuredQueries;
     }
 
     Response handle(Request request) {
@@ -57,10 +78,22 @@ final class HrService {
                 case "INSERT_EMPLEADO" -> insertEmpleado(id, payload);
                 case "SELECT_EMPLEADO" -> selectEmpleado(id, payload);
                 case "UPDATE_EMPLEADO" -> updateEmpleado(id, payload);
+                case "UPDATE_EMPLEADO_COMPLETO" -> updateEmpleadoCompleto(id, payload);
                 case "CAMBIAR_UBICACION_EMPLEADO" -> changeDepartment(id, payload);
                 case "DELETE_EMPLEADO" -> retireEmployee(id, payload);
                 case "SELECT_HISTORICO_EMPLEADO" -> selectHistory(id, payload);
                 case "LIST_CATALOGOS" -> listCatalogs(id);
+                case "LIST_EMPLEADOS", "LIST_PAISES", "LIST_CIUDADES", "LIST_LOCALIZACIONES",
+                        "LIST_DEPARTAMENTOS", "LIST_CARGOS", "LIST_HISTORICO" ->
+                    catalogReads.list(id, request.operation(), payload);
+                case "SELECT_PAIS", "SELECT_CIUDAD", "SELECT_LOCALIZACION",
+                        "SELECT_DEPARTAMENTO", "SELECT_CARGO", "SELECT_HISTORICO" ->
+                    catalogReads.select(id, request.operation(), payload);
+                case "UPDATE_PAIS", "UPDATE_CIUDAD", "UPDATE_LOCALIZACION",
+                        "UPDATE_DEPARTAMENTO", "UPDATE_CARGO" ->
+                    catalogWrites.update(id, request.operation(), payload);
+                case "LIST_QUERIES" -> requireConfiguredQueries().list(id);
+                case "EXECUTE_QUERY" -> requireConfiguredQueries().execute(id, payload);
                 case "EXIT" -> ok(id, "Sesión cerrada", JSON.objectNode());
                 default -> throw new DomainException("UNSUPPORTED_OPERATION", "Operación no admitida.");
             };
@@ -71,6 +104,14 @@ final class HrService {
         } catch (RuntimeException ex) {
             return Response.error(id, "INTERNAL_ERROR", "No fue posible completar la solicitud.");
         }
+    }
+
+    private ConfiguredQueryService requireConfiguredQueries() {
+        if (configuredQueries == null) {
+            throw new DomainException("CONFIGURATION_UNAVAILABLE",
+                    "Las consultas configurables no están disponibles en este servidor.");
+        }
+        return configuredQueries;
     }
 
     private Response insertPais(String requestId, JsonNode p) throws SQLException {
@@ -207,17 +248,7 @@ final class HrService {
         if (value == null) {
             throw validation("Falta el valor del campo.");
         }
-        Map<String, String> columns = Map.of(
-                "primerNombre", "empl_primer_nombre",
-                "segundoNombre", "empl_segundo_nombre",
-                "email", "empl_email",
-                "fechaNacimiento", "empl_fecha_nac",
-                "sueldo", "empl_sueldo",
-                "comision", "empl_comision",
-                "cargoId", "empl_cargo_id",
-                "gerenteId", "empl_gerente_id",
-                "departamentoId", "empl_dpto_id");
-        String column = columns.get(field);
+        String column = EMPLOYEE_UPDATE_COLUMNS.get(field);
         if (column == null) {
             throw validation("El campo solicitado no es editable.");
         }
@@ -225,7 +256,7 @@ final class HrService {
         String sql = "UPDATE datos.empleados SET " + column + " = ? WHERE empl_id = ? AND empl_activo = 'S'";
         try (Connection connection = connections.open();
              PreparedStatement statement = connection.prepareStatement(sql)) {
-            bindUpdate(statement, field, normalized);
+            bindUpdate(statement, field, normalized, 1);
             statement.setInt(2, id);
             int updated = statement.executeUpdate();
             if (updated != 1) {
@@ -234,6 +265,56 @@ final class HrService {
             }
             return ok(requestId, "Empleado actualizado",
                     JSON.objectNode().put("empleadoId", id).put("campo", field));
+        }
+    }
+
+    private Response updateEmpleadoCompleto(String requestId, JsonNode payload) throws SQLException {
+        int id = positiveId(payload, "empleadoId");
+        JsonNode changes = payload.get("cambios");
+        if (changes == null || !changes.isObject() || changes.isEmpty()) {
+            throw validation("cambios debe contener al menos un campo editable.");
+        }
+
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        var fields = changes.fieldNames();
+        while (fields.hasNext()) {
+            String field = fields.next();
+            if (!EMPLOYEE_UPDATE_COLUMNS.containsKey(field)) {
+                throw validation("El campo solicitado no es editable.");
+            }
+            normalized.put(field, normalizeUpdateValue(field, changes.get(field), id));
+        }
+        String assignments = normalized.keySet().stream()
+                .map(field -> EMPLOYEE_UPDATE_COLUMNS.get(field) + " = ?")
+                .collect(java.util.stream.Collectors.joining(", "));
+        String sql = "UPDATE datos.empleados SET " + assignments
+                + " WHERE empl_id = ? AND empl_activo = 'S'";
+
+        try (Connection connection = connections.open()) {
+            connection.setAutoCommit(false);
+            try {
+                JsonNode before = employeeInTransaction(connection, id, true);
+                if (!"S".equals(before.path("activo").asText())) {
+                    throw new DomainException("ALREADY_RETIRED", "No se puede modificar un empleado retirado.");
+                }
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    int parameter = 1;
+                    for (Map.Entry<String, Object> change : normalized.entrySet()) {
+                        bindUpdate(statement, change.getKey(), change.getValue(), parameter++);
+                    }
+                    statement.setInt(parameter, id);
+                    if (statement.executeUpdate() != 1) {
+                        ensureActive(connection, id);
+                        throw new DomainException("NOT_FOUND", "Empleado no encontrado.");
+                    }
+                }
+                JsonNode updated = employeeInTransaction(connection, id, false);
+                commit(connection);
+                return ok(requestId, "Empleado actualizado", updated);
+            } catch (SQLException | RuntimeException ex) {
+                rollback(connection, ex);
+                throw ex;
+            }
         }
     }
 
@@ -522,21 +603,22 @@ final class HrService {
         };
     }
 
-    private void bindUpdate(PreparedStatement statement, String field, Object value) throws SQLException {
+    private void bindUpdate(PreparedStatement statement, String field, Object value, int parameter)
+            throws SQLException {
         if (value == null) {
-            statement.setNull(1, switch (field) {
+            statement.setNull(parameter, switch (field) {
                 case "segundoNombre" -> java.sql.Types.VARCHAR;
                 case "comision", "sueldo" -> java.sql.Types.NUMERIC;
                 default -> java.sql.Types.INTEGER;
             });
         } else if (value instanceof String text) {
-            statement.setString(1, text);
+            statement.setString(parameter, text);
         } else if (value instanceof LocalDate date) {
-            statement.setDate(1, Date.valueOf(date));
+            statement.setDate(parameter, Date.valueOf(date));
         } else if (value instanceof BigDecimal amount) {
-            statement.setBigDecimal(1, amount);
+            statement.setBigDecimal(parameter, amount);
         } else if (value instanceof Integer number) {
-            statement.setInt(1, number);
+            statement.setInt(parameter, number);
         } else {
             throw new IllegalStateException("Tipo de actualización no permitido.");
         }
@@ -624,7 +706,8 @@ final class HrService {
 
     private static Set<String> allowedFields(String operation) {
         return switch (operation) {
-            case "PING", "EXIT", "LIST_CATALOGOS" -> Set.of();
+            case "PING", "EXIT", "LIST_CATALOGOS", "LIST_QUERIES" -> Set.of();
+            case "EXECUTE_QUERY" -> Set.of("queryId", "parameters", "page", "pageSize");
             case "INSERT_PAIS" -> Set.of("paisId", "nombre");
             case "INSERT_CIUDAD" -> Set.of("ciudadId", "paisId", "nombre");
             case "INSERT_LOCALIZACION" -> Set.of("localizacionId", "ciudadId", "direccion");
@@ -634,7 +717,33 @@ final class HrService {
                     "fechaNacimiento", "sueldo", "comision", "cargoId", "gerenteId", "departamentoId");
             case "SELECT_EMPLEADO", "SELECT_HISTORICO_EMPLEADO" -> Set.of("empleadoId");
             case "UPDATE_EMPLEADO" -> Set.of("empleadoId", "campo", "valor");
+            case "UPDATE_EMPLEADO_COMPLETO" -> Set.of("empleadoId", "cambios");
             case "CAMBIAR_UBICACION_EMPLEADO" -> Set.of("empleadoId", "departamentoId");
+            case "DELETE_EMPLEADO" -> Set.of("empleadoId", "historicoId");
+            case "UPDATE_PAIS" -> Set.of("paisId", "cambios");
+            case "UPDATE_CIUDAD" -> Set.of("ciudadId", "cambios");
+            case "UPDATE_LOCALIZACION" -> Set.of("localizacionId", "cambios");
+            case "UPDATE_DEPARTAMENTO" -> Set.of("departamentoId", "cambios");
+            case "UPDATE_CARGO" -> Set.of("cargoId", "cambios");
+            case "LIST_EMPLEADOS" -> Set.of(
+                    "page", "pageSize", "empleadoId", "search", "cargoId",
+                    "departamentoId", "ciudadId", "activo");
+            case "LIST_PAISES" -> Set.of("page", "pageSize", "paisId", "search");
+            case "LIST_CIUDADES" -> Set.of("page", "pageSize", "ciudadId", "paisId", "search");
+            case "LIST_LOCALIZACIONES" -> Set.of(
+                    "page", "pageSize", "localizacionId", "ciudadId", "paisId", "search");
+            case "LIST_DEPARTAMENTOS" -> Set.of(
+                    "page", "pageSize", "departamentoId", "localizacionId", "ciudadId", "search");
+            case "LIST_CARGOS" -> Set.of("page", "pageSize", "cargoId", "search");
+            case "LIST_HISTORICO" -> Set.of(
+                    "page", "pageSize", "historicoId", "empleadoId", "cargoId",
+                    "departamentoId", "desde", "hasta", "search");
+            case "SELECT_PAIS" -> Set.of("paisId");
+            case "SELECT_CIUDAD" -> Set.of("ciudadId");
+            case "SELECT_LOCALIZACION" -> Set.of("localizacionId");
+            case "SELECT_DEPARTAMENTO" -> Set.of("departamentoId");
+            case "SELECT_CARGO" -> Set.of("cargoId");
+            case "SELECT_HISTORICO" -> Set.of("historicoId");
             default -> null;
         };
     }

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Form version="1.5" type="org.netbeans.modules.form.forminfo.JFrameFormInfo">
+  <Properties>
+    <Property name="defaultCloseOperation" type="int" value="0"/>
+    <Property name="title" type="java.lang.String" value="Recursos Humanos — Cliente TCP"/>
+  </Properties>
+  <SyntheticProperties>
+    <SyntheticProperty name="formSizePolicy" type="int" value="1"/>
+  </SyntheticProperties>
+  <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout">
+    <Property name="horizontalGap" type="int" value="0"/>
+    <Property name="verticalGap" type="int" value="0"/>
+  </Layout>
+  <SubComponents>
+    <Container class="javax.swing.JPanel" name="headerPanel">
+      <Properties/>
+      <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout">
+        <Property name="horizontalGap" type="int" value="12"/>
+        <Property name="verticalGap" type="int" value="0"/>
+      </Layout>
+      <Constraints>
+        <Constraint layoutClass="java.awt.BorderLayout" value="North"/>
+      </Constraints>
+    </Container>
+    <Container class="javax.swing.JPanel" name="navigationPanel">
+      <Properties/>
+      <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBoxLayout">
+        <Property name="axis" type="int" value="1"/>
+      </Layout>
+      <Constraints>
+        <Constraint layoutClass="java.awt.BorderLayout" value="West"/>
+      </Constraints>
+    </Container>
+    <Container class="javax.swing.JPanel" name="contentPanel">
+      <Properties/>
+      <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout">
+        <Property name="horizontalGap" type="int" value="0"/>
+        <Property name="verticalGap" type="int" value="0"/>
+      </Layout>
+      <Constraints>
+        <Constraint layoutClass="java.awt.BorderLayout" value="Center"/>
+      </Constraints>
+    </Container>
+    <Container class="javax.swing.JPanel" name="footerPanel">
+      <Properties/>
+      <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout">
+        <Property name="horizontalGap" type="int" value="10"/>
+        <Property name="verticalGap" type="int" value="0"/>
+      </Layout>
+      <Constraints>
+        <Constraint layoutClass="java.awt.BorderLayout" value="South"/>
+      </Constraints>
+    </Container>
+  </SubComponents>
+</Form>
